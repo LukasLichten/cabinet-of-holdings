@@ -1,0 +1,7 @@
+-- Add initial migrations here
+-- Example:
+-- CREATE TABLE IF NOT EXISTS assets (
+--     id INTEGER PRIMARY KEY AUTOINCREMENT,
+--     name TEXT NOT NULL,
+--     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+-- );

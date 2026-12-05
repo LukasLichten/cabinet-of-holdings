@@ -30,13 +30,13 @@ it does not keep them save from hardware issues or 'Error-40' misstakes.
 ## Development
 
 Tech Stack:
-- Rust
- - Axum
- - tokio
- - SQLx
+- Rust Backend
+  - Axum
+  - tokio
+  - SQLx
 - sqlite
 - *WIP: Frontend Single Page App*
- - *WIP: In release build it gets bundled and the assets served by the Rust Backend*
+  - *WIP: In release build it gets bundled and the assets served by the Rust Backend*
 
 
 
