@@ -1,5 +1,7 @@
 # Rust
 /target
+/persist
+/room
 cabinet.db
 
 # Docker

@@ -10,8 +10,8 @@ use tokio::sync::mpsc::Sender;
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
-use crate::db::DbHandle;
-use crate::workers::{Message, director};
+use crate::db::{DbHandle, init_persist_folder};
+use crate::workers::{Message, director, init_folder};
 
 mod handlers;
 mod workers;
@@ -37,9 +37,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Setup
     let (sender, rec) = workers::init_channel();
 
-    let state = Arc::new(AppState { db: DbHandle::new().await?, sender: sender.clone() });
+    let folder = init_folder()?;
+    let persist_folder = init_persist_folder()?;
 
-    let director_task = tokio::spawn(director(rec, state.clone()));
+    let state = Arc::new(AppState { db: DbHandle::new(persist_folder).await?, sender: sender.clone() });
+
+    let director_task = tokio::spawn(director(rec, state.clone(), folder));
 
     // Build router
     let app = Router::new()
