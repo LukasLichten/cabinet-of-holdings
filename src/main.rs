@@ -45,8 +45,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("listening on {}", addr);
     
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, app).await?;
-    tracing::info!("closing");
+    
+    // Graceful shutdown handler
+    let shutdown_signal = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("failed to install CTRL+C signal handler");
+        tracing::info!("Shutdown signal received, shutting down gracefully...");
+    };
+    
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal)
+        .await?;
+    
+    tracing::info!("Server shut down gracefully");
 
     Ok(())
 }
