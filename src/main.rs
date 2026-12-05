@@ -1,21 +1,26 @@
-use std::net::SocketAddr;
+use std::{net::SocketAddr};
 use std::sync::Arc;
 
 use axum::{
     Router,
     routing::get,
 };
+use tokio::join;
+use tokio::sync::mpsc::Sender;
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::db::DbHandle;
+use crate::workers::{Message, director};
 
 mod handlers;
+mod workers;
 mod db;
 
 #[derive(Clone)]
 pub struct AppState {
     pub db: DbHandle,
+    pub sender: Sender<Message>
 }
 
 #[tokio::main]
@@ -29,9 +34,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with(tracing_subscriber::fmt::layer())
         .init();
 
-    // Database setup
+    // Setup
+    let (sender, rec) = workers::init_channel();
 
-    let state = Arc::new(AppState { db: DbHandle::new().await? });
+    let state = Arc::new(AppState { db: DbHandle::new().await?, sender: sender.clone() });
+
+    let director_task = tokio::spawn(director(rec, state.clone()));
 
     // Build router
     let app = Router::new()
@@ -57,7 +65,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal)
         .await?;
-    
+
+    let _ = sender.send(Message::Exit).await;
+    let _ = join!(director_task);
+
     tracing::info!("Server shut down gracefully");
 
     Ok(())
