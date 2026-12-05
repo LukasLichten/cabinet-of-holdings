@@ -1,0 +1,9 @@
+# Rust
+/target
+
+# Docker
+.env
+
+# AI
+AGENT*.md
+/ai

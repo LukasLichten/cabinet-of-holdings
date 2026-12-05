@@ -1,0 +1,16 @@
+name: pi-sandbox-${DEVCONTAINER_PROJECT:-0}
+services:
+  pi-sandbox:
+    image: pi-sandbox:std
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      LLAMA_BASE_URL: ${LLAMA_BASE_URL:-http://host.docker.internal:9931}
+      LLAMA_API_KEY: ${LLAMA_API_KEY:-}
+    volumes:
+      - ..:/workspace
+      - pi-agent-home:/home/node/.pi/agent
+    entrypoint: "loop"
+
+volumes:
+  pi-agent-home:
