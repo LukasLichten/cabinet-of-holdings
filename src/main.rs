@@ -1,18 +1,25 @@
 use std::{net::SocketAddr};
 use std::sync::Arc;
 
+use time::Duration;
+
 use axum::{
     Router,
-    routing::get,
+    http::{HeaderValue, header},
+    middleware,
+    routing::{get, post},
 };
 use tokio::join;
 use tokio::sync::mpsc::Sender;
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
+use tower_sessions::{Expiry, SessionManagerLayer, cookie::SameSite, session_store::ExpiredDeletion};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
+use crate::security_config::{require_auth};
 use crate::db::{DbHandle, init_persist_folder};
 use crate::workers::{Message, director, init_folder};
 
+mod security_config;
 mod handlers;
 mod workers;
 mod db;
@@ -44,11 +51,73 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let director_task = tokio::spawn(director(rec, state.clone(), folder));
 
-    // Build router
-    let app = Router::new()
+    // Session store backed by the same SQLite database.
+    let session_store = state.db.make_session_store();
+    session_store.migrate().await?;
+
+    // Periodically prune expired session rows from the store.
+    tokio::spawn({
+        let store = session_store.clone();
+        async move {
+            if let Err(e) = store
+                .continuously_delete_expired(tokio::time::Duration::from_secs(3600))
+                .await
+            {
+                tracing::error!("session expiry cleanup failed: {}", e);
+            }
+        }
+    });
+
+    let session_layer = SessionManagerLayer::new(session_store)
+        .with_expiry(Expiry::OnInactivity(Duration::days(7)))
+        .with_same_site(SameSite::Lax)
+        // Set to `true` once you serve over HTTPS.
+        .with_secure(false);
+
+    // Public routes: no authentication required.
+    let public_routes = Router::new()
         .route("/health", get(handlers::health_check))
-        .route("/", get(handlers::index))
-        .layer(CorsLayer::permissive())
+        .route("/", get(handlers::index));
+
+    // Auth flow routes: no session required.
+    let auth_routes = Router::new()
+        .route("/auth/register", post(handlers::register))
+        .route("/auth/login", post(handlers::login))
+        .route("/auth/logout", post(handlers::logout));
+
+    // Protected routes: add new authenticated endpoints here.
+    let protected_routes = Router::new()
+        .route("/auth/me", get(handlers::me))
+        .layer(middleware::from_fn_with_state(state.clone(), require_auth));
+
+    // CORS: permissive by default (fine for same-origin frontends).
+    // Set CORS_ORIGINS to a comma-separated list of allowed origins to
+    // enable credentialed cross-origin requests (e.g. a frontend dev server).
+    let cors_layer = match std::env::var("CORS_ORIGINS") {
+        Ok(origins) => {
+            let allow_origins: Vec<HeaderValue> = origins
+                .split(',')
+                .map(|o| {
+                    HeaderValue::from_str(o.trim())
+                        .unwrap_or_else(|_| panic!("invalid origin in CORS_ORIGINS: {o}"))
+                })
+                .collect();
+            tracing::info!("CORS origins: {origins}");
+            CorsLayer::new()
+                .allow_origin(allow_origins)
+                .allow_credentials(true)
+                .allow_methods(tower_http::cors::Any)
+                .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
+        }
+        Err(_) => CorsLayer::permissive(),
+    };
+
+    let app = Router::new()
+        .merge(public_routes)
+        .merge(auth_routes)
+        .merge(protected_routes)
+        .layer(session_layer)
+        .layer(cors_layer)
         .layer(TraceLayer::new_for_http())
         .with_state(state);
 

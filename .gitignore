@@ -3,6 +3,7 @@
 /persist
 /room
 cabinet.db
+session.json
 
 # Docker
 .env
