@@ -18,3 +18,4 @@ tower-sessions-sqlx-store = { version = "0.16", features = ["sqlite"] }
 argon2 = "0.6.0"
 uuid = { version = "1", features = ["v4", "serde"] }
 time = "0.3"
+toml = "1.2.3"

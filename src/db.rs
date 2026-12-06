@@ -1,6 +1,10 @@
 use std::{error::Error, path::PathBuf};
 
-use sqlx::{SqlitePool, sqlite::SqlitePoolOptions};
+use sqlx::{
+    SqlitePool,
+    sqlite::SqlitePoolOptions,
+    query_builder::QueryBuilder,
+};
 use uuid::Uuid;
 use tower_sessions_sqlx_store::SqliteStore;
 use tracing::info;
@@ -101,6 +105,127 @@ impl DbHandle {
 
         Ok(())
     }
+
+    /// Lists all indexed cabinets.
+    pub async fn list_cabinets(&self) -> Result<Vec<CabinetRecord>, sqlx::Error> {
+        sqlx::query_as::<_, (Uuid, String, String, CheckSumHash, bool)>(
+            "SELECT id, name, path, settings_hash, initialized FROM cabinets",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map(|rows| rows.into_iter().filter_map(|row| map_cabinet_row(Some(row))).collect())
+    }
+
+    /// Looks up a cabinet by its folder path inside the cabinet room.
+    pub async fn get_cabinet_by_path(
+        &self,
+        path: &str,
+    ) -> Result<Option<CabinetRecord>, sqlx::Error> {
+        sqlx::query_as::<_, (Uuid, String, String, CheckSumHash, bool)>(
+            "SELECT id, name, path, settings_hash, initialized FROM cabinets WHERE path = ?",
+        )
+        .bind(path)
+        .fetch_optional(&self.pool)
+        .await
+        .map(map_cabinet_row)
+    }
+
+    /// Inserts a new cabinet.
+    pub async fn create_cabinet(
+        &self,
+        id: Uuid,
+        name: &str,
+        path: &str,
+        settings_hash: &CheckSumHash,
+        initialized: bool,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO cabinets (id, name, path, settings_hash, initialized) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(name)
+        .bind(path)
+        .bind(settings_hash)
+        .bind(initialized)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    /// Updates the cached settings, name and initialization flag of a cabinet.
+    pub async fn update_cabinet(
+        &self,
+        id: Uuid,
+        name: &str,
+        settings_hash: &CheckSumHash,
+        initialized: bool,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE cabinets SET name = ?, settings_hash = ?, initialized = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        )
+        .bind(name)
+        .bind(settings_hash)
+        .bind(initialized)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    /// Removes all cabinets that were never initialized.
+    pub async fn remove_uninitalized_cabinets(&self) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM cabinets WHERE initialized = 0")
+            .execute(&self.pool)
+            .await?;
+
+        Ok(())
+    }
+
+    /// Marks all currently initialized cabinets whose id is not in `found_ids`
+    /// (i.e. cabinets that went missing during a crawl) as uninitialized.
+    pub async fn mark_missing_cabinets_uninitialized(
+        &self,
+        found_ids: &[Uuid],
+    ) -> Result<(), sqlx::Error> {
+        // Determine the missing cabinets first, so the update only ever
+        // touches ids that really went missing.
+        let initialized: Vec<Uuid> = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM cabinets WHERE initialized = 1",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let missing: Vec<Uuid> = initialized
+            .into_iter()
+            .filter(|id| !found_ids.contains(id))
+            .collect();
+
+        if missing.is_empty() {
+            return Ok(());
+        }
+
+        // Chunk the ids to stay below the SQLite variable limit. Since the
+        // query only targets the missing ids, the chunks are independent.
+        for chunk in missing.chunks(500) {
+            let mut builder = QueryBuilder::new(
+                "UPDATE cabinets SET initialized = 0, updated_at = CURRENT_TIMESTAMP WHERE id IN (",
+            );
+
+            for (i, id) in chunk.iter().enumerate() {
+                if i > 0 {
+                    builder.push(", ");
+                }
+                builder.push_bind(id);
+            }
+            builder.push(")");
+
+            builder.build().execute(&self.pool).await?;
+        }
+
+        Ok(())
+    }
 }
 
 /// A user row as stored in the database.
@@ -117,5 +242,28 @@ fn map_user_row(
         id,
         username,
         password_hash,
+    })
+}
+
+pub type CheckSumHash = String;
+
+/// A cabinet row as stored in the database.
+pub struct CabinetRecord {
+    pub id: Uuid,
+    pub name: String,
+    pub path: String,
+    pub settings_hash: CheckSumHash,
+    pub initialized: bool,
+}
+
+fn map_cabinet_row(
+    row: Option<(Uuid, String, String, CheckSumHash, bool)>,
+) -> Option<CabinetRecord> {
+    row.map(|(id, name, path, settings_hash, initialized)| CabinetRecord {
+        id,
+        name,
+        path,
+        settings_hash,
+        initialized,
     })
 }

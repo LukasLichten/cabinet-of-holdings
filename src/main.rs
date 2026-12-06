@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::{net::SocketAddr};
 use std::sync::Arc;
 
@@ -27,7 +28,8 @@ mod db;
 #[derive(Clone)]
 pub struct AppState {
     pub db: DbHandle,
-    pub sender: Sender<Message>
+    pub sender: Sender<Message>,
+    pub room_folder: PathBuf
 }
 
 #[tokio::main]
@@ -47,9 +49,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let folder = init_folder()?;
     let persist_folder = init_persist_folder()?;
 
-    let state = Arc::new(AppState { db: DbHandle::new(persist_folder).await?, sender: sender.clone() });
+    let state = Arc::new(AppState { 
+        db: DbHandle::new(persist_folder).await?,
+        sender: sender.clone(),
+        room_folder: folder
+    });
 
-    let director_task = tokio::spawn(director(rec, state.clone(), folder));
+    let director_task = tokio::spawn(director(rec, state.clone()));
 
     // Session store backed by the same SQLite database.
     let session_store = state.db.make_session_store();
