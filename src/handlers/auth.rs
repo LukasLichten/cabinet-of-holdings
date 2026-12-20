@@ -4,7 +4,7 @@ use axum::{
     Extension,
     extract::State,
     http::StatusCode,
-    response::IntoResponse,
+    response::{IntoResponse, Redirect},
     Json,
 };
 use serde::{Deserialize, Serialize};
@@ -104,10 +104,10 @@ pub async fn login(
     Ok(Json(json!({ "user": UserOut { username: stored_username } })))
 }
 
-/// Destroys the current session (logs out).
+/// Destroys the current session (logs out) and returns to the landing page.
 pub async fn logout(session: Session) -> impl IntoResponse {
     session.delete().await.ok();
-    StatusCode::NO_CONTENT
+    Redirect::to("/")
 }
 
 /// Returns the authenticated principal (use behind `require_auth`).

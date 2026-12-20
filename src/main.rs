@@ -87,7 +87,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/health", get(handlers::health_check))
         .route("/static/htmx.min.js", get(handlers::htmx))
         .route("/static/styles.css", get(handlers::styles))
-        .route("/", get(pages::index));
+        .route("/", get(pages::index))
+        .route("/login", get(pages::login_page).post(pages::login_submit))
+        .route("/register", get(pages::register_page).post(pages::register_submit))
+        // NOTE: /room handles its own auth and redirects unauthenticated
+        // users to the login page, so it lives outside `require_auth`.
+        .route("/room", get(pages::room_page));
 
     // Auth flow routes: no session required.
     let auth_routes = Router::new()
