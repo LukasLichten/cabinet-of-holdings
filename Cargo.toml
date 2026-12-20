@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 axum = { version = "0.8", features = ["macros"] }
+maud = { version = "0.27", features = ["axum"] }
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread", "signal"] }
 sqlx = { version = "0.9", features = ["migrate", "runtime-tokio", "sqlite", "uuid"] }
 tower-http = { version = "0.7", features = ["cors", "trace"] }

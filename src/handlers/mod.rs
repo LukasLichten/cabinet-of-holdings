@@ -1,11 +1,11 @@
 pub mod auth;
 pub mod health;
-pub mod index;
+pub mod static_assets;
 
 pub use auth::*;
 use axum::{Json, http::StatusCode, response::IntoResponse};
 pub use health::*;
-pub use index::*;
+pub use static_assets::*;
 use serde_json::json;
 
 /// Errors that auth handlers can return, mapped to HTTP status codes.

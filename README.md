@@ -30,13 +30,34 @@ it does not keep them save from hardware issues or 'Error-40' misstakes.
 ## Development
 
 Tech Stack:
-- Rust Backend
+- Rust with *MASH*
+  - Maud
   - Axum
-  - tokio
   - SQLx
+  - HTMx
 - sqlite
-- *WIP: Frontend Single Page App*
-  - *WIP: In release build it gets bundled and the assets served by the Rust Backend*
+- CSS (plain for now, see below)
+
+### Styling: future SCSS consideration
+
+Styling currently ships as plain CSS (`static/styles.css`), embedded into
+the binary and served from `/static/styles.css` alongside `htmx.min.js`.
+
+When switching to SCSS, the planned approach is build-time compilation of
+`static/styles.scss` to `static/styles.css` (output embedded as before).
+Two candidate implementations, to be evaluated:
+
+- **Option A — build-step compilation:** run `sass` (via `npx sass` or a
+  global install) in the `Makefile` `build` target and the Dockerfile before
+  `cargo build`. Dev loop via `sass --watch`. Zero runtime cost, no new Rust
+  deps, but requires sass in the build environment.
+- **Option B — `build.rs` integration:** a Rust build script invokes the sass
+  compiler automatically on every `cargo build`. No manual step and always
+  fresh CSS, but the sass binary becomes a hard build dependency for
+  devcontainer and Dockerfile alike, and the build behaves more "magic".
+
+A pure-Rust SCSS compiler was ruled out (no maintained crate). Runtime
+compilation was ruled out as pointless overhead.
 
 
 

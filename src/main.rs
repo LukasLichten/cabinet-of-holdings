@@ -24,6 +24,8 @@ mod security_config;
 mod handlers;
 mod workers;
 mod db;
+mod pages;
+mod components;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -83,7 +85,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Public routes: no authentication required.
     let public_routes = Router::new()
         .route("/health", get(handlers::health_check))
-        .route("/", get(handlers::index));
+        .route("/static/htmx.min.js", get(handlers::htmx))
+        .route("/static/styles.css", get(handlers::styles))
+        .route("/", get(pages::index));
 
     // Auth flow routes: no session required.
     let auth_routes = Router::new()
@@ -128,7 +132,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_state(state);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], 3000));
-    tracing::info!("listening on {}", addr);
+    tracing::info!("listening on http://{}", addr);
     
     let listener = tokio::net::TcpListener::bind(addr).await?;
     
