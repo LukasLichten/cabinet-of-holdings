@@ -45,6 +45,7 @@ pub fn sanitize_redirect(redirect: Option<&str>) -> Option<&str> {
 ///
 /// `GET /login`
 pub async fn login_page(
+    State(state): State<Arc<AppState>>,
     session: Session,
     Query(query): Query<LoginQuery>,
 ) -> impl IntoResponse {
@@ -53,9 +54,12 @@ pub async fn login_page(
         return Redirect::to("/room").into_response();
     }
 
+    // Fail closed on database errors: hide the register link then.
+    let registrations_open = state.db.registration_enabled().await.unwrap_or(false);
+
     base_page(
         "Login — Cabinet of Holdings",
-        login_form(None, query.redirect.as_deref()),
+        login_form(None, query.redirect.as_deref(), registrations_open),
     )
     .into_response()
 }
@@ -82,6 +86,7 @@ pub async fn login_submit(
                     login_form(
                         Some("Something went wrong, please try again."),
                         form.redirect.as_deref(),
+                        true,
                     ),
                 ),
             )
@@ -101,6 +106,7 @@ pub async fn login_submit(
                     login_form(
                         Some("Invalid username or password."),
                         form.redirect.as_deref(),
+                        true,
                     ),
                 ),
             )
@@ -108,7 +114,7 @@ pub async fn login_submit(
         }
     };
 
-    if let Err(e) = login_user(&session, user.id, &user.username).await {
+    if let Err(e) = login_user(&session, user.id, &user.username, user.role).await {
         tracing::error!("session write failed: {}", e);
         return (
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
@@ -117,6 +123,7 @@ pub async fn login_submit(
                 login_form(
                     Some("Something went wrong, please try again."),
                     form.redirect.as_deref(),
+                    true,
                 ),
             ),
         )
@@ -127,7 +134,9 @@ pub async fn login_submit(
 }
 
 /// The login form markup, optionally showing an error message.
-fn login_form(error: Option<&str>, redirect: Option<&str>) -> Markup {
+///
+/// The "register" link is only shown while registrations are open.
+fn login_form(error: Option<&str>, redirect: Option<&str>, registrations_open: bool) -> Markup {
     html! {
         header.hero {
             h1 { "Login" }
@@ -153,9 +162,11 @@ fn login_form(error: Option<&str>, redirect: Option<&str>) -> Markup {
                 button type="submit" { "Login" }
             }
 
-            p.muted {
-                "No account yet? "
-                a href="/register" { "Register" }
+            @if registrations_open {
+                p.muted {
+                    "No account yet? "
+                    a href="/register" { "Register" }
+                }
             }
         }
     }

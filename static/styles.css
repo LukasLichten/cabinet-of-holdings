@@ -140,9 +140,65 @@ form button:hover,
     margin-top: 1.5rem;
 }
 
-/* Logout button on the room page */
+/* Header bar on authenticated pages.
+ * Three-column grid: back button left, title centered, actions right.
+ * The side columns keep equal width so the title stays centered even
+ * when the back button is hidden.
+ */
+.page-header {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.5rem 0 0.75rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    margin-bottom: 1.5rem;
+}
+
+.page-header a.page-header-back {
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.page-header-back-label {
+    margin-left: 0.25rem;
+}
+
+.page-header-title {
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 0.5rem;
+    white-space: nowrap;
+}
+
+.page-header-brand {
+    font-weight: 700;
+    opacity: 0.85;
+}
+
+.page-header-heading {
+    margin: 0;
+    font-size: 1.25rem;
+}
+
+.page-header-actions {
+    justify-self: end;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.button.icon {
+    margin-top: 0;
+    padding: 0.3rem 0.6rem;
+    font-size: 1.1rem;
+    line-height: 1;
+}
+
+/* Logout button in the page header */
 .logout-form {
-    margin-top: 1.5rem;
+    margin-top: 0;
 }
 
 .logout-form button {
@@ -150,4 +206,98 @@ form button:hover,
     background: transparent;
     border: 1px solid var(--color-accent);
     color: var(--color-accent);
+}
+
+/* Success notices */
+.notice {
+    color: #a6e3a1;
+    background: rgba(166, 227, 161, 0.1);
+    border: 1px solid rgba(166, 227, 161, 0.4);
+    border-radius: 0.375rem;
+    padding: 0.6rem 0.75rem;
+    margin-bottom: 1rem;
+}
+
+/* Destructive buttons */
+.button.danger,
+button.danger {
+    background: #f38ba8;
+    color: #11111b;
+}
+
+/* Inline forms (table rows, search bars) */
+form.inline-form {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.5rem;
+    max-width: none;
+    margin: 0;
+}
+
+form.inline-form button {
+    margin-top: 0;
+}
+
+form.inline-form input {
+    padding: 0.35rem 0.5rem;
+}
+
+.button.small,
+button.small {
+    margin-top: 0;
+    padding: 0.3rem 0.75rem;
+    font-size: 0.85rem;
+}
+
+/* Admin user table */
+.user-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1rem 0;
+}
+
+.user-table th,
+.user-table td {
+    text-align: left;
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    vertical-align: middle;
+}
+
+.user-table th {
+    color: var(--color-accent);
+}
+
+.user-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.role-badge {
+    display: inline-block;
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    border: 1px solid var(--color-accent);
+    color: var(--color-accent);
+}
+
+.role-badge[role="Admin"] {
+    background: var(--color-accent);
+    color: #11111b;
+}
+
+.pagination {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    margin-top: 1rem;
+}
+
+.pagination .button {
+    margin-top: 0;
+    text-decoration: none;
 }

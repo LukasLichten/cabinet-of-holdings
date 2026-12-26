@@ -90,9 +90,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/", get(pages::index))
         .route("/login", get(pages::login_page).post(pages::login_submit))
         .route("/register", get(pages::register_page).post(pages::register_submit))
-        // NOTE: /room handles its own auth and redirects unauthenticated
-        // users to the login page, so it lives outside `require_auth`.
-        .route("/room", get(pages::room_page));
+        // NOTE: /room and /settings handle their own auth and redirect
+        // unauthenticated users to the login page, so they live outside
+        // `require_auth`.
+        .route("/room", get(pages::room_page))
+        .route("/settings", get(pages::settings_page));
 
     // Auth flow routes: no session required.
     let auth_routes = Router::new()
@@ -103,6 +105,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Protected routes: add new authenticated endpoints here.
     let protected_routes = Router::new()
         .route("/auth/me", get(handlers::me))
+        // Settings mutations (self-service and admin-managed).
+        .route("/settings/password", post(pages::change_password))
+        .route("/settings/account", post(pages::delete_own_account))
+        .route("/settings/registration", post(pages::set_registration_enabled))
+        .route("/settings/users/create", post(pages::admin_create_user))
+        .route("/settings/users/password", post(pages::admin_set_password))
+        .route("/settings/users/delete", post(pages::admin_delete_user))
+        .route("/settings/users/role", post(pages::admin_set_role))
         .layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
     // CORS: permissive by default (fine for same-origin frontends).

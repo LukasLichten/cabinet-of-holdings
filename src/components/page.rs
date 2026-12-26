@@ -1,7 +1,14 @@
+use std::sync::Arc;
+
 use maud::{DOCTYPE, Markup, html};
 use crate::security_config::{AuthedUser, authed_user};
 use tower_sessions::Session;
-use axum::{response::{IntoResponse, Redirect}};
+use axum::{
+    http::StatusCode,
+    response::{IntoResponse, Redirect},
+};
+
+use crate::AppState;
 
 /// Base HTML shell shared by all server-rendered pages.
 ///
@@ -27,22 +34,87 @@ pub fn base_page(title: &str, content: Markup) -> Markup {
     }
 }
 
-pub async fn authed_page<F>(title: &str,  redirect_return: &str, session: Session, content: F) -> impl IntoResponse
-where F: AsyncFn(AuthedUser) -> Markup
+/// The header bar shown on every authenticated page.
+///
+/// Contains a back button (to the page the caller considers "up";
+/// omitted entirely when there is nowhere to go back to), the centered
+/// title (brand plus the page's heading), a settings link (cog icon)
+/// and the logout button.
+pub fn page_header(user: &AuthedUser, title: &str, back_target: Option<&str>) -> Markup {
+    let _ = user; // reserved for per-user decorations (e.g. role badge)
+    html! {
+        header.page-header {
+            div.page-header-side {
+                @if let Some(back_target) = back_target {
+                    a.page-header-back href=(back_target) title="Back" {
+                        "←" span.page-header-back-label { "Back" }
+                    }
+                }
+            }
+            div.page-header-title {
+                span.page-header-brand { "Cabinet of Holdings" }
+                h1.page-header-heading { (title) }
+            }
+            div.page-header-actions {
+                a.button.icon href="/settings" title="Settings" aria-label="Settings" {
+                    "⚙"
+                }
+                form.logout-form method="post" action="/auth/logout" {
+                    button type="submit" { "Logout" }
+                }
+            }
+        }
+    }
+}
+
+/// Wrapper for authenticated pages: verifies the session, refreshes the
+/// user from the database (so role changes and deletions apply
+/// immediately), renders [`page_header`] plus the page content.
+///
+/// `back_target` is where the header's back button leads (the page the
+/// caller considers "up"); unauthenticated visitors are redirected to
+/// the login page with a return target back here.
+pub async fn authed_page<F>(
+    state: &Arc<AppState>,
+    title: &str,
+    back_target: Option<&str>,
+    redirect_target: &str,
+    session: Session,
+    content: F,
+) -> axum::response::Response
+where F: FnOnce(AuthedUser) -> Markup
 {
-    let user = match authed_user(&session).await {
+    let session_user = match authed_user(&session).await {
         Some(user) => user,
         None => {
-            let uri = format!("/login?redirect={}", redirect_generator(redirect_return));
+            let uri = format!("/login?redirect={}", redirect_generator(redirect_target));
             return Redirect::to(&uri).into_response();
         }
     };
 
-    let content = html! {
-        form.logout-form method="post" action="/auth/logout" {
-            button type="submit" { "Logout" }
+    // Refresh from the database so role changes and deletions take
+    // effect immediately instead of at the next login.
+    let user = match state.db.get_user_by_id(session_user.id).await {
+        Ok(Some(record)) => AuthedUser {
+            id: record.id,
+            username: record.username,
+            role: record.role,
+        },
+        // The user was deleted; drop the stale session.
+        Ok(None) => {
+            session.delete().await.ok();
+            let uri = format!("/login?redirect={}", redirect_generator(redirect_target));
+            return Redirect::to(&uri).into_response();
         }
-        (content(user).await)
+        Err(e) => {
+            tracing::error!("user lookup failed: {}", e);
+            return (StatusCode::INTERNAL_SERVER_ERROR, "internal server error").into_response();
+        }
+    };
+
+    let content = html! {
+        (page_header(&user, title, back_target))
+        (content(user))
     };
     base_page(title, content).into_response()
 }

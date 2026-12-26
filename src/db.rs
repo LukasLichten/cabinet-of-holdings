@@ -69,8 +69,8 @@ impl DbHandle {
         &self,
         username: &str,
     ) -> Result<Option<UserRecord>, sqlx::Error> {
-        sqlx::query_as::<_, (Uuid, String, String)>(
-            "SELECT id, username, password_hash FROM users WHERE username = ?",
+        sqlx::query_as::<_, (Uuid, String, String, String)>(
+            "SELECT id, username, password_hash, role FROM users WHERE username = ?",
         )
         .bind(username)
         .fetch_optional(&self.pool)
@@ -80,8 +80,8 @@ impl DbHandle {
 
     /// Looks up a user by id, including the password hash.
     pub async fn get_user_by_id(&self, id: Uuid) -> Result<Option<UserRecord>, sqlx::Error> {
-        sqlx::query_as::<_, (Uuid, String, String)>(
-            "SELECT id, username, password_hash FROM users WHERE id = ?",
+        sqlx::query_as::<_, (Uuid, String, String, String)>(
+            "SELECT id, username, password_hash, role FROM users WHERE id = ?",
         )
         .bind(id)
         .fetch_optional(&self.pool)
@@ -89,21 +89,247 @@ impl DbHandle {
         .map(map_user_row)
     }
 
-    /// Inserts a new user with the given id.
-    pub async fn create_user(
+    /// Registers a new user with the given id.
+    ///
+    /// The first user ever registered is automatically made an admin;
+    /// all later users get the `User` role.
+    pub async fn register_user(
         &self,
         id: Uuid,
         username: &str,
         password_hash: &str,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query("INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)")
+        let mut tx = self.pool.begin().await?;
+
+        let count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM users").fetch_one(&mut *tx).await?;
+        let role = if count == 0 { Role::Admin } else { Role::User };
+
+        sqlx::query("INSERT INTO users (id, username, password_hash, role) VALUES (?, ?, ?, ?)")
             .bind(id)
             .bind(username)
             .bind(password_hash)
+            .bind(role.as_str())
+            .execute(&mut *tx)
+            .await?;
+
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Inserts a new user with an explicitly chosen role.
+    ///
+    /// Unlike [`DbHandle::register_user`], this never assigns the admin
+    /// role automatically; it is used when an admin creates an account.
+    pub async fn create_user_with_role(
+        &self,
+        id: Uuid,
+        username: &str,
+        password_hash: &str,
+        role: Role,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query("INSERT INTO users (id, username, password_hash, role) VALUES (?, ?, ?, ?)")
+            .bind(id)
+            .bind(username)
+            .bind(password_hash)
+            .bind(role.as_str())
             .execute(&self.pool)
             .await?;
 
         Ok(())
+    }
+
+    /// Lists users with an optional name search, sorting and pagination.
+    ///
+    /// `sort` must be one of `"name"`, `"role"` or `"created"` (anything
+    /// else falls back to `"name"`); `page` is 1-based.
+    pub async fn list_users(
+        &self,
+        search: Option<&str>,
+        sort: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<UserPage, sqlx::Error> {
+        // Whitelisted column names, so the value pushed into the query is safe.
+        let order = match sort {
+            "role" => "role",
+            "created" => "created_at",
+            _ => "username",
+        };
+
+        let search = search.map(str::trim).filter(|q| !q.is_empty());
+
+        let total: i64 = match search {
+            Some(q) => {
+                sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE username LIKE ?")
+                    .bind(format!("%{}%", q))
+                    .fetch_one(&self.pool)
+                    .await?
+            }
+            None => sqlx::query_scalar("SELECT COUNT(*) FROM users")
+                .fetch_one(&self.pool)
+                .await?,
+        };
+
+        let mut builder = QueryBuilder::new(
+            "SELECT id, username, password_hash, role FROM users",
+        );
+        if let Some(q) = search {
+            builder.push(" WHERE username LIKE ");
+            builder.push_bind(format!("%{}%", q));
+        }
+        builder.push(" ORDER BY ");
+        // `order` is whitelisted above, so pushing it as SQL is safe.
+        builder.push(order);
+        builder.push(" ASC, id ASC LIMIT ");
+        builder.push_bind(per_page);
+        builder.push(" OFFSET ");
+        builder.push_bind((page.saturating_sub(1)) * per_page);
+
+        let rows = builder
+            .build_query_as::<(Uuid, String, String, String)>()
+            .fetch_all(&self.pool)
+            .await?;
+
+        Ok(UserPage {
+            users: rows
+                .into_iter()
+                .filter_map(|row| map_user_row(Some(row)))
+                .collect(),
+            total: total.max(0) as u64,
+        })
+    }
+
+    /// Sets the password hash of a user. Returns `false` if no such user exists.
+    pub async fn set_user_password(
+        &self,
+        id: Uuid,
+        password_hash: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+            .bind(password_hash)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Sets the role of a user.
+    ///
+    /// Demoting the last remaining admin is refused (returns `Ok(false)`),
+    /// as is changing the role of a nonexistent user.
+    pub async fn set_user_role(&self, id: Uuid, role: Role) -> Result<bool, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+
+        if role == Role::User {
+            let current: Option<String> =
+                sqlx::query_scalar("SELECT role FROM users WHERE id = ?")
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+
+            match current {
+                None => return Ok(false),
+                Some(current) if current == Role::Admin.as_str()
+                    && count_admins(&mut *tx).await? <= 1 =>
+                {
+                    return Ok(false)
+                }
+                _ => {}
+            }
+        }
+
+        sqlx::query("UPDATE users SET role = ? WHERE id = ?")
+            .bind(role.as_str())
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    /// Deletes a user.
+    ///
+    /// Deleting the last remaining admin (self or otherwise) is refused
+    /// and returns `Ok(false)`; so does deleting a nonexistent user.
+    pub async fn delete_user(&self, id: Uuid) -> Result<bool, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+
+        let role: Option<String> =
+            sqlx::query_scalar("SELECT role FROM users WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+
+        let role = match role {
+            Some(role) => role,
+            None => return Ok(false),
+        };
+
+        if role == Role::Admin.as_str() && count_admins(&mut *tx).await? <= 1 {
+            return Ok(false);
+        }
+
+        sqlx::query("DELETE FROM users WHERE id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    /// Counts the users with the admin role.
+    pub async fn count_admins(&self) -> Result<i64, sqlx::Error> {
+        sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE role = ?")
+            .bind(Role::Admin.as_str())
+            .fetch_one(&self.pool)
+            .await
+    }
+
+    /// Reads a value from the key/value settings table.
+    pub async fn get_setting(&self, key: &str) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
+            .bind(key)
+            .fetch_optional(&self.pool)
+            .await
+    }
+
+    /// Writes a value into the key/value settings table, replacing any
+    /// previous value for the same key.
+    pub async fn set_setting(&self, key: &str, value: &str) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO settings (key, value) VALUES (?, ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        )
+        .bind(key)
+        .bind(value)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    /// Whether new user registrations are currently open.
+    ///
+    /// Missing (or unknown) values default to `true`.
+    pub async fn registration_enabled(&self) -> Result<bool, sqlx::Error> {
+        Ok(self
+            .get_setting(SETTING_REGISTRATION_ENABLED)
+            .await?
+            .map(|value| value != "false")
+            .unwrap_or(true))
+    }
+
+    /// Opens or closes new user registrations.
+    pub async fn set_registration_enabled(&self, enabled: bool) -> Result<(), sqlx::Error> {
+        self.set_setting(
+            SETTING_REGISTRATION_ENABLED,
+            if enabled { "true" } else { "false" },
+        )
+        .await
     }
 
     /// Lists all indexed cabinets.
@@ -228,21 +454,72 @@ impl DbHandle {
     }
 }
 
+/// Settings key controlling whether new registrations are allowed.
+pub const SETTING_REGISTRATION_ENABLED: &str = "registration_enabled";
+
+/// The role a user has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    User,
+    Admin,
+}
+
+impl Role {
+    /// The value as stored in the database.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Role::User => "User",
+            Role::Admin => "Admin",
+        }
+    }
+
+    /// Parses a database value into a [`Role`].
+    pub fn parse(value: &str) -> Option<Role> {
+        match value {
+            "User" => Some(Role::User),
+            "Admin" => Some(Role::Admin),
+            _ => None,
+        }
+    }
+}
+
 /// A user row as stored in the database.
 pub struct UserRecord {
     pub id: Uuid,
     pub username: String,
     pub password_hash: String,
+    pub role: Role,
 }
 
 fn map_user_row(
-    row: Option<(Uuid, String, String)>,
+    row: Option<(Uuid, String, String, String)>,
 ) -> Option<UserRecord> {
-    row.map(|(id, username, password_hash)| UserRecord {
-        id,
-        username,
-        password_hash,
+    row.and_then(|(id, username, password_hash, role)| {
+        Some(UserRecord {
+            id,
+            username,
+            password_hash,
+            role: Role::parse(&role)?,
+        })
     })
+}
+
+/// A page of users as returned by [`DbHandle::list_users`].
+pub struct UserPage {
+    pub users: Vec<UserRecord>,
+    /// Total number of users matching the search (across all pages).
+    pub total: u64,
+}
+
+/// Counts admin users, usable with a connection or inside a transaction.
+async fn count_admins<'c, E>(conn: E) -> Result<i64, sqlx::Error>
+where
+    E: sqlx::Executor<'c, Database = sqlx::Sqlite>,
+{
+    sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE role = ?")
+        .bind(Role::Admin.as_str())
+        .fetch_one(conn)
+        .await
 }
 
 pub type CheckSumHash = String;

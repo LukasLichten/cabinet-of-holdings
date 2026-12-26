@@ -13,10 +13,9 @@ use crate::{AppState, components::authed_page, security_config::AuthedUser};
 ///
 /// `GET /room`
 pub async fn room_page(session: Session, State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    authed_page("Room", "/room", session, async |user: AuthedUser| 
+    authed_page(&state, "Room", None, "/room", session, |user: AuthedUser| 
         html! {
             header.hero {
-                h1 { "Your Room" }
                 p.tagline { "Welcome, " (user.username.as_str()) "! Pick a cabinet to browse." }
             }
 

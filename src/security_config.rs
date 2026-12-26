@@ -12,6 +12,7 @@ use tower_sessions::Session;
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::db::Role;
 
 /// Authenticated principal, inserted into request extensions by
 /// [`require_auth`] and extractable with `Extension<AuthedUser>`.
@@ -19,17 +20,29 @@ use crate::AppState;
 pub struct AuthedUser {
     pub id: Uuid,
     pub username: String,
+    pub role: Role,
 }
 
 /// Session keys used to store the authenticated principal.
 pub const USER_ID_KEY: &str = "user_id";
 pub const USERNAME_KEY: &str = "username";
+pub const ROLE_KEY: &str = "role";
 
 /// Returns the authenticated user for a session, if present.
+///
+/// The role is taken from the session and may be stale (e.g. after a
+/// demotion); consumers that act on the role (`require_auth`,
+/// `authed_page`) refresh it from the database.
 pub async fn authed_user(session: &Session) -> Option<AuthedUser> {
     let id: Uuid = session.get(USER_ID_KEY).await.ok().flatten()?;
     let username: String = session.get(USERNAME_KEY).await.ok().flatten()?;
-    Some(AuthedUser { id, username })
+    // Sessions created before roles existed default to `User`.
+    let role: String = session.get(ROLE_KEY).await.ok().flatten().unwrap_or_default();
+    Some(AuthedUser {
+        id,
+        username,
+        role: Role::parse(&role).unwrap_or(Role::User),
+    })
 }
 
 /// Middleware that rejects requests without a valid session.
@@ -51,7 +64,14 @@ pub async fn require_auth(
     };
 
     match state.db.get_user_by_id(user.id).await {
-        Ok(Some(_)) => {
+        Ok(Some(record)) => {
+            // Use the fresh database record, so role changes and renames
+            // take effect immediately instead of at the next login.
+            let user = AuthedUser {
+                id: record.id,
+                username: record.username,
+                role: record.role,
+            };
             let mut req = req;
             req.extensions_mut().insert(user);
             next.run(req).await
@@ -80,12 +100,13 @@ fn unauthorized_response() -> axum::response::Response {
         .into_response()
 }
 
-pub async fn login_user(session: &Session, id: Uuid, username: &str) 
+pub async fn login_user(session: &Session, id: Uuid, username: &str, role: Role) 
     -> Result<(), tower_sessions::session::Error> {
 
     session.cycle_id().await?;
     session.insert(USER_ID_KEY, id).await?;
     session.insert(USERNAME_KEY, username).await?;
+    session.insert(ROLE_KEY, role.as_str()).await?;
     Ok(())
 }
 

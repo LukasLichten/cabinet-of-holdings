@@ -13,6 +13,7 @@ pub enum ApiError {
     BadRequest(&'static str),
     Conflict(&'static str),
     Unauthorized,
+    Forbidden(&'static str),
     Internal,
 }
 
@@ -22,6 +23,7 @@ impl IntoResponse for ApiError {
             ApiError::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
             ApiError::Conflict(m) => (StatusCode::CONFLICT, m),
             ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "invalid username or password"),
+            ApiError::Forbidden(m) => (StatusCode::FORBIDDEN, m),
             ApiError::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "internal server error"),
         };
         if matches!(self, ApiError::Internal) {
